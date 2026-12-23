@@ -338,6 +338,13 @@
       </p>
     </section>
 
+    <section id="offlineLock" class="card" hidden>
+      <p class="note">
+        <b>Keine Verbindung zum Schüler-iPad.</b> Falls es noch gesperrt ist: dort oben rechts das Schloss antippen
+        und diesen Notfall-Code eingeben: <span id="offlineLockCode" class="lockCode"></span>
+      </p>
+    </section>
+
     <section id="codeCard" class="card" hidden>
       <p class="note">Scanne den QR-Code auf dem Schüler-iPad oder gib den Code ein, der darunter steht.</p>
       <form id="codeForm" class="codeForm" style="margin-top:10px">
@@ -405,7 +412,11 @@
       <h2>Schüler-iPad</h2>
 
       <button id="lockBtn" type="button" class="lockBtn">🔒 Bedienung sperren</button>
-      <p id="lockInfo" class="note" hidden></p>
+      <p id="lockInfo" class="note" hidden>
+        Gesperrt: Das Schüler-iPad zeigt nur den Timer und lässt sich nicht bedienen.
+        Notfall-Code zum Entsperren am Schüler-iPad (Schloss oben rechts antippen):
+        <span id="lockInfoCode" class="lockCode"></span>
+      </p>
 
       <div class="manageRow">
         <button id="soundBtn" type="button" class="secondary">Ton: an</button>
@@ -629,22 +640,33 @@
       return {remRedSec, remGreenSec, degGreen, degRedOuter, degRedInner};
     }
 
-    function blueHandlePos(el){
+    // Auszeit der Grundeinstellung (gilt nach Ablauf für die nächste Runde)
+    function planBreakSec(){
+      return Number.isFinite(snap.planBreakSec) ? snap.planBreakSec : snap.breakSec;
+    }
+
+    function blueHandle(el){
       const g = ringGeometry(el);
 
-      if(g.degRedInner > 0){
-        return polar(GRIP_INNER, g.degRedInner);
-      }
+      return g.degRedInner > 0
+        ? {deg: g.degRedInner, inner: true}
+        : {deg: g.degGreen + g.degRedOuter, inner: false};
+    }
 
-      return polar(GRIP_OUTER, g.degGreen + g.degRedOuter);
+    function blueHandlePos(el){
+      const h = blueHandle(el);
+
+      return polar(h.inner ? GRIP_INNER : GRIP_OUTER, h.deg);
+    }
+
+    function boundaryDeg(el){
+      return isDone(el)
+        ? Math.min(360, (planBreakSec() / 3600) * 360)
+        : ringGeometry(el).degGreen;
     }
 
     function boundaryHandlePos(el){
-      const deg = isDone(el)
-        ? Math.min(360, (snap.breakSec / 3600) * 360)
-        : ringGeometry(el).degGreen;
-
-      return polar(GRIP_OUTER, deg);
+      return polar(GRIP_OUTER, boundaryDeg(el));
     }
 
     function isBoundaryHidden(el){
@@ -707,8 +729,51 @@
       handleTotal.style.display = showHandles ? 'block' : 'none';
     }
 
+    // Letzter Notfall-Code, auf diesem iPad gemerkt: Er wird gerade dann gebraucht,
+    // wenn die Verbindung weg ist – auch nach einem Neuladen dieser Seite
+    const offlineLock = document.getElementById('offlineLock');
+    const offlineLockCode = document.getElementById('offlineLockCode');
+
+    let knownLock = null;
+
+    try{
+      knownLock = JSON.parse(localStorage.getItem('ttTeacherLock') || 'null');
+    }catch{}
+
+    function rememberLock(code){
+      const valid = /^\d{4}$/.test(code || '');
+
+      if(valid ? (knownLock && knownLock.id === targetId && knownLock.code === code) : !knownLock){
+        return;
+      }
+
+      // Nur den Code dieses Schüler-iPads vergessen, nicht den eines anderen
+      if(!valid && knownLock.id !== targetId){
+        return;
+      }
+
+      knownLock = valid ? {id: targetId, code} : null;
+
+      try{
+        if(knownLock){
+          localStorage.setItem('ttTeacherLock', JSON.stringify(knownLock));
+        }else{
+          localStorage.removeItem('ttTeacherLock');
+        }
+      }catch{}
+    }
+
+    function renderOfflineLock(connected){
+      const show = !connected && !!knownLock && !!targetId && knownLock.id === targetId;
+
+      offlineLock.hidden = !show;
+      offlineLockCode.textContent = show ? knownLock.code : '';
+    }
+
     function render(){
       const connected = isConnected();
+
+      renderOfflineLock(connected);
 
       minusBtn.disabled = !connected;
       plusBtn.disabled = !connected;
@@ -724,7 +789,7 @@
       const done = isDone(el);
 
       breakMinEl.textContent = done || !snap.started
-        ? Math.floor(snap.breakSec / 60)
+        ? Math.floor((done ? planBreakSec() : snap.breakSec) / 60)
         : Math.ceil(Math.min(snap.breakSec, snap.totalSec - el) / 60);
 
       endTimeEl.textContent = fmtClock(endDate(el));
@@ -754,11 +819,7 @@
       lockBtn.textContent = locked ? '🔓 Bedienung entsperren' : '🔒 Bedienung sperren';
       lockInfo.hidden = !locked;
 
-      if(locked){
-        lockInfo.innerHTML = 'Gesperrt: Das Schüler-iPad zeigt nur den Timer und lässt sich nicht bedienen. '
-          + 'Notfall-Code zum Entsperren am Schüler-iPad (Schloss oben rechts antippen): '
-          + `<span class="lockCode">${snap.lockCode}</span>`;
-      }
+      document.getElementById('lockInfoCode').textContent = locked ? snap.lockCode : '';
     }
 
     // ---------- Griffe ziehen (nur bei stehendem Timer) ----------
@@ -800,12 +861,52 @@
       return dB <= dT ? 'boundary' : 'total';
     }
 
-    function totalMinFromPointer(info){
-      if(info.radius < R_OUT_I){
-        return clamp(60 + Math.round(info.deg / 6), 61, MAX_TOTAL_MIN);
+    // Ziehwinkel fortlaufend mitzählen: Über die 12-Uhr-Stelle hinaus springt nichts von 0 auf voll (oder zurück)
+    let dragDeg = 0;
+    let dragInner = false;
+
+    function angleDiff(a, b){
+      return (((a - b) % 360) + 540) % 360 - 180;
+    }
+
+    // Ringwechsel nahe der 12-Uhr-Stelle: 60 und 61 Minuten liegen nebeneinander
+    function crossRing(deg, toInner){
+      if(toInner){
+        return deg > 330 ? deg - 360 : deg;
       }
 
-      return clamp(Math.round(info.deg / 6), 1, 60);
+      return deg < 30 ? deg + 360 : deg;
+    }
+
+    function beginDragDeg(info, handle){
+      const near = angleDiff(info.deg, handle.deg);
+
+      dragInner = dragMode === 'total' && info.radius < R_OUT_I;
+
+      if(Math.abs(near) >= 30){
+        dragDeg = info.deg;
+      }else if(dragInner === handle.inner){
+        dragDeg = handle.deg + near;
+      }else{
+        dragDeg = crossRing(info.deg, dragInner);
+      }
+    }
+
+    function moveDragDeg(info){
+      const inner = dragMode === 'total' && info.radius < R_OUT_I;
+
+      if(inner !== dragInner){
+        dragInner = inner;
+        dragDeg = crossRing(info.deg, inner);
+      }else{
+        dragDeg += angleDiff(info.deg, dragDeg);
+      }
+    }
+
+    function totalMinFromDrag(){
+      const min = Math.round(dragDeg / 6);
+
+      return dragInner ? clamp(60 + min, 61, MAX_TOTAL_MIN) : clamp(min, 1, 60);
     }
 
     // Spiegel der Schüler-Funktionen setBreakMin / setRemainingMin
@@ -831,18 +932,24 @@
       snap.totalSec = snap.workSec + snap.breakSec;
     }
 
-    function applyDrag(info){
+    function applyDrag(){
       // Nach Ablauf beginnt jede Einstellung eine neue Runde (wie am Schüler-iPad)
       if(isDone(currentElapsed())){
         snap.started = false;
         snap.elapsed = 0;
+
+        if(Number.isFinite(snap.planTotalSec) && Number.isFinite(snap.planBreakSec)){
+          snap.totalSec = snap.planTotalSec;
+          snap.breakSec = snap.planBreakSec;
+          snap.workSec = snap.totalSec - snap.breakSec;
+        }
       }
 
       const el = currentElapsed();
 
       if(dragMode === 'boundary'){
         const maxDeg = Math.min(360, (snap.totalSec / 3600) * 360);
-        const min = Math.round(clamp(info.deg, 0, maxDeg) / 6);
+        const min = Math.round(clamp(dragDeg, 0, maxDeg) / 6);
 
         localSetBreak(min);
 
@@ -851,7 +958,7 @@
           send({type:'setBreak', min});
         }
       }else{
-        const min = totalMinFromPointer(info);
+        const min = totalMinFromDrag();
 
         localSetRemaining(min, el);
 
@@ -883,7 +990,10 @@
 
       dial.setPointerCapture?.(e.pointerId);
 
-      applyDrag(info);
+      const el = currentElapsed();
+
+      beginDragDeg(info, dragMode === 'boundary' ? {deg: boundaryDeg(el), inner: false} : blueHandle(el));
+      applyDrag();
     }, {passive:false});
 
     dial.addEventListener('pointermove', (e) => {
@@ -892,7 +1002,8 @@
       }
 
       e.preventDefault();
-      applyDrag(pointerInfo(e));
+      moveDragDeg(pointerInfo(e));
+      applyDrag();
     }, {passive:false});
 
     function endDrag(e){
@@ -951,8 +1062,12 @@
     let lastTeacherToggle = 0;
 
     toggleBtn.addEventListener('click', () => {
+      if(!snap){
+        return;
+      }
+
       lastTeacherToggle = Date.now();
-      send({type:'toggle'});
+      send({type:'toggle', run: !snap.running});
     });
 
     // Hinweiston: Der Ton klappt erst, wenn auf dieser Seite einmal getippt wurde (iOS)
@@ -1034,6 +1149,7 @@
 
       if(conn && conn.open){
         conn.send({type:'bye'});
+        rememberLock(null);
       }
 
       // Kurz warten, damit die Nachricht noch ankommt
@@ -1101,7 +1217,17 @@
     function connect(){
       clearTimeout(retryTimer);
 
-      if(ended || !peer || peer.destroyed || !peer.open){
+      if(ended){
+        return;
+      }
+
+      // Ohne Internet beim Start verwirft PeerJS den Zugang endgültig – dann einen neuen anlegen
+      if(!peer || peer.destroyed){
+        startPeer();
+        return;
+      }
+
+      if(!peer.open){
         return;
       }
 
@@ -1146,6 +1272,10 @@
         if(msg && msg.type === 'state'){
           msg.rcv = Date.now();
 
+          if(!/^\d{4}$/.test(msg.lockCode || '')){
+            msg.lockCode = null;
+          }
+
           // Neue Pause, die nicht von diesem Lehrer-iPad kam: Hinweis (Schüler hat pausiert)
           const prev = heldSnap || snap;
 
@@ -1161,6 +1291,7 @@
           }
 
           snapAt = Date.now();
+          rememberLock(msg.lockCode);
           render();
         }
       });
@@ -1185,20 +1316,21 @@
         return;
       }
 
-      peer = new Peer();
+      const p = new Peer();
+      peer = p;
 
-      peer.on('open', connect);
+      p.on('open', connect);
 
-      peer.on('disconnected', () => {
+      p.on('disconnected', () => {
         setTimeout(() => {
-          if(!ended && peer && !peer.destroyed){
-            peer.reconnect();
+          if(!ended && peer === p && !p.destroyed && p.disconnected){
+            p.reconnect();
           }
         }, 3000);
       });
 
-      peer.on('error', (err) => {
-        if(ended){
+      p.on('error', (err) => {
+        if(ended || peer !== p){
           return;
         }
 
@@ -1248,6 +1380,47 @@
       codeCard.hidden = false;
       setConn('Kein Code');
     }
+
+    // Bildschirm wach halten, solange das Schüler-iPad verbunden ist
+    let wakeLock = null;
+    let wakeLockPending = false;
+
+    async function updateWakeLock(){
+      if(!('wakeLock' in navigator) || wakeLockPending){
+        return;
+      }
+
+      const want = isConnected() && document.visibilityState === 'visible';
+
+      if(want === !!wakeLock){
+        return;
+      }
+
+      wakeLockPending = true;
+
+      try{
+        if(want){
+          const lock = await navigator.wakeLock.request('screen');
+
+          wakeLock = lock;
+
+          lock.addEventListener('release', () => {
+            if(wakeLock === lock){
+              wakeLock = null;
+            }
+          });
+        }else{
+          const lock = wakeLock;
+
+          wakeLock = null;
+          await lock.release();
+        }
+      }catch{}
+
+      wakeLockPending = false;
+    }
+
+    setInterval(updateWakeLock, 2000);
 
     // Anzeige flüssig weiterzählen und Verbindungsabbruch erkennen
     setInterval(() => {

@@ -52,6 +52,7 @@ Mit dem Start steht das Ende als **feste Uhrzeit** fest (z. B. 12:00). Eine Paus
 - **Ende der Stunde in der Pause:** Zeigt die Uhr „FERTIG“.
 - **Ende ändern:** Bei pausiertem Timer lässt sich das Ende mit dem blauen Punkt wie bisher neu setzen („Minuten ab jetzt“). Das ist dann die neue feste Uhrzeit.
 - **Auf dem Lehrer-iPad** steht, wie oft und wie lange pausiert wurde („Pausiert: 2×, zusammen 3:20 min“). Pausiert jemand am Schüler-iPad, erscheint dort ein Hinweis mit Ton und Vibration. Pausierst du selbst vom Lehrer-iPad aus, bleibt der Hinweis aus.
+- **Neu laden stoppt die Uhr nicht:** Wird die App neu geladen oder neu gestartet, läuft die Runde mit derselben Endzeit weiter, auch die Pausen bleiben gezählt.
 - Vor dem ersten Start zeigt der Timer die Zielzeit „wenn jetzt gestartet“.
 
 ### Signale während des Laufs
@@ -98,7 +99,7 @@ Auf der Lehrer-Seite unter **Schüler-iPad → 🔒 Bedienung sperren**:
 - **Bedient wird nur noch vom Lehrer-iPad**, auch die Auszeit-Änderungen. Auf dem Schüler-iPad erscheinen weiterhin „±1“, Ton und Stern.
 - Die Sperre **bleibt bestehen**, auch wenn das Schüler-iPad neu geladen oder die App neu gestartet wird.
 - **🔓 Bedienung entsperren** auf der Lehrer-Seite hebt die Sperre auf.
-- **Notfall**, wenn die Verbindung weg ist: Auf dem Schüler-iPad oben rechts das kleine **Schloss** antippen und den **4-stelligen Notfall-Code** eingeben. Der Code steht nur auf der Lehrer-Seite und ist bei jeder Sperre neu.
+- **Notfall**, wenn die Verbindung weg ist: Auf dem Schüler-iPad oben rechts das kleine **Schloss** antippen und den **4-stelligen Notfall-Code** eingeben. Der Code steht nur auf der Lehrer-Seite, bleibt dort auch ohne Verbindung sichtbar und ist bei jeder Sperre neu.
 
 ### Noch sicherer: „Geführter Zugriff“ von iPadOS
 
@@ -159,4 +160,4 @@ Mit Internet lädt die App automatisch die neueste Version.
 | `manifest.json` | App-Angaben für den Home-Bildschirm |
 | `timer-icon.png` | App-Symbol |
 
-Die Einstellungen (Gesamtzeit, Auszeit, Ton an/aus, Fernsteuerungs-Code) werden nur lokal auf dem Gerät gespeichert.
+Die Einstellungen (Gesamtzeit, Auszeit, Ton an/aus, Fernsteuerungs-Code), die laufende Runde und auf dem Lehrer-iPad der letzte Notfall-Code werden nur lokal auf dem Gerät gespeichert.

@@ -338,6 +338,13 @@
       </p>
     </section>
 
+    <section id="offlineLock" class="card" hidden>
+      <p class="note">
+        <b>Keine Verbindung zum Schüler-iPad.</b> Falls es noch gesperrt ist: dort oben rechts das Schloss antippen
+        und diesen Notfall-Code eingeben: <span id="offlineLockCode" class="lockCode"></span>
+      </p>
+    </section>
+
     <section id="codeCard" class="card" hidden>
       <p class="note">Scanne den QR-Code auf dem Schüler-iPad oder gib den Code ein, der darunter steht.</p>
       <form id="codeForm" class="codeForm" style="margin-top:10px">
@@ -707,8 +714,51 @@
       handleTotal.style.display = showHandles ? 'block' : 'none';
     }
 
+    // Letzter Notfall-Code, auf diesem iPad gemerkt: Er wird gerade dann gebraucht,
+    // wenn die Verbindung weg ist – auch nach einem Neuladen dieser Seite
+    const offlineLock = document.getElementById('offlineLock');
+    const offlineLockCode = document.getElementById('offlineLockCode');
+
+    let knownLock = null;
+
+    try{
+      knownLock = JSON.parse(localStorage.getItem('ttTeacherLock') || 'null');
+    }catch{}
+
+    function rememberLock(code){
+      const valid = /^\d{4}$/.test(code || '');
+
+      if(valid ? (knownLock && knownLock.id === targetId && knownLock.code === code) : !knownLock){
+        return;
+      }
+
+      // Nur den Code dieses Schüler-iPads vergessen, nicht den eines anderen
+      if(!valid && knownLock.id !== targetId){
+        return;
+      }
+
+      knownLock = valid ? {id: targetId, code} : null;
+
+      try{
+        if(knownLock){
+          localStorage.setItem('ttTeacherLock', JSON.stringify(knownLock));
+        }else{
+          localStorage.removeItem('ttTeacherLock');
+        }
+      }catch{}
+    }
+
+    function renderOfflineLock(connected){
+      const show = !connected && !!knownLock && !!targetId && knownLock.id === targetId;
+
+      offlineLock.hidden = !show;
+      offlineLockCode.textContent = show ? knownLock.code : '';
+    }
+
     function render(){
       const connected = isConnected();
+
+      renderOfflineLock(connected);
 
       minusBtn.disabled = !connected;
       plusBtn.disabled = !connected;
@@ -1034,6 +1084,7 @@
 
       if(conn && conn.open){
         conn.send({type:'bye'});
+        rememberLock(null);
       }
 
       // Kurz warten, damit die Nachricht noch ankommt
@@ -1101,7 +1152,17 @@
     function connect(){
       clearTimeout(retryTimer);
 
-      if(ended || !peer || peer.destroyed || !peer.open){
+      if(ended){
+        return;
+      }
+
+      // Ohne Internet beim Start verwirft PeerJS den Zugang endgültig – dann einen neuen anlegen
+      if(!peer || peer.destroyed){
+        startPeer();
+        return;
+      }
+
+      if(!peer.open){
         return;
       }
 
@@ -1161,6 +1222,7 @@
           }
 
           snapAt = Date.now();
+          rememberLock(msg.lockCode);
           render();
         }
       });
@@ -1185,20 +1247,21 @@
         return;
       }
 
-      peer = new Peer();
+      const p = new Peer();
+      peer = p;
 
-      peer.on('open', connect);
+      p.on('open', connect);
 
-      peer.on('disconnected', () => {
+      p.on('disconnected', () => {
         setTimeout(() => {
-          if(!ended && peer && !peer.destroyed){
-            peer.reconnect();
+          if(!ended && peer === p && !p.destroyed && p.disconnected){
+            p.reconnect();
           }
         }, 3000);
       });
 
-      peer.on('error', (err) => {
-        if(ended){
+      p.on('error', (err) => {
+        if(ended || peer !== p){
           return;
         }
 

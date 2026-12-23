@@ -1662,7 +1662,69 @@
       handleTotal.style.display = showHandles ? 'block' : 'none';
     }
 
+    // Laufende Runde sichern, damit sie ein Neuladen oder einen Neustart der App übersteht
+    const RUN_FIELDS = ['totalSec', 'breakSec', 'workSec', 't0', 'pauseStart', 'pauseCount', 'pauseMs'];
+    const RUN_KEEP_DONE_MS = 10 * 60 * 1000;
+
+    let lastRunJson = null;
+
+    function saveRun(){
+      const json = state.started ? JSON.stringify(state) : '';
+
+      if(json === lastRunJson){
+        return;
+      }
+
+      lastRunJson = json;
+
+      try{
+        if(json){
+          localStorage.setItem('ttRun', json);
+        }else{
+          localStorage.removeItem('ttRun');
+        }
+      }catch{}
+    }
+
+    // Die Uhr lief währenddessen weiter: Das Ende bleibt dieselbe feste Uhrzeit
+    function restoreRun(){
+      let saved = null;
+
+      try{
+        saved = JSON.parse(localStorage.getItem('ttRun') || 'null');
+      }catch{}
+
+      if(!saved || saved.started !== true
+        || !RUN_FIELDS.every((k) => Number.isFinite(saved[k]) && saved[k] >= 0)
+        || saved.totalSec <= 0 || saved.totalSec > MAX_TOTAL_MIN * 60
+        || saved.workSec + saved.breakSec !== saved.totalSec
+        || saved.t0 > Date.now()
+        || Date.now() > saved.t0 + saved.totalSec * 1000 + RUN_KEEP_DONE_MS){
+        return;
+      }
+
+      RUN_FIELDS.forEach((k) => {
+        state[k] = saved[k];
+      });
+
+      state.started = true;
+      state.running = saved.running === true;
+      state.lastPhase = ['work', 'break', 'done'].includes(saved.lastPhase) ? saved.lastPhase : 'work';
+      state.lastWarn = getWarnZone(currentElapsed());
+
+      if(currentElapsed() >= state.totalSec){
+        // Inzwischen abgelaufen: „FERTIG“ zeigen
+        state.pauseMs = pausedMsNow();
+        state.pauseStart = 0;
+        state.running = false;
+      }else{
+        ticker = setInterval(tick, 200);
+      }
+    }
+
     function updateUI(){
+      saveRun();
+
       const elapsed = currentElapsed();
 
       updateDial(elapsed);
@@ -2088,6 +2150,8 @@
           return;
         }
 
+        // Zweiter Finger auf der Taste: erst die alte Wiederholung beenden, sonst läuft sie endlos weiter
+        up();
         fn();
 
         h = setTimeout(() => {
@@ -2541,6 +2605,7 @@
       }
     });
 
+    restoreRun();
     applyLock();
 
     remoteBtn.addEventListener('click', openRemote);

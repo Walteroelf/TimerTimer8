@@ -29,7 +29,7 @@ Weiterentwicklung von [TimerTimer7](https://github.com/Walteroelf/TimerTimer7). 
 | Knopf | Funktion | Sichtbar |
 |---|---|---|
 | ▶ / ❚❚ | Start / Pause | immer |
-| ↺ | Zurücksetzen auf 45 min, davon 10 min Auszeit | nur wenn der Timer steht |
+| ↺ | Zurücksetzen auf 45 min, davon 10 min Auszeit (mit Rückfrage, wenn gerade eine Runde läuft) | nur wenn der Timer steht |
 | 🔊 | Ton an/aus (aus = orange). Stumm gilt für alle Töne und die Vibration, die Anzeigen bleiben. | nur wenn der Timer steht |
 | QR | Lehrer-iPad verbinden (siehe unten) | nur wenn der Timer steht |
 | i | Bedienungsanleitung für Lehrkräfte direkt in der App | nur wenn der Timer steht |
@@ -39,7 +39,8 @@ Solange der Timer läuft, sieht er so schlicht wie möglich aus: nur Scheibe, St
 ### Auszeit + / − (rechts bzw. unten)
 - **+** verlängert die Auszeit um 1 Minute, die Arbeitszeit wird entsprechend kürzer.
 - **−** kürzt die Auszeit um 1 Minute, die Arbeitszeit wird länger.
-- **Ende bleibt fest:** Das funktioniert jederzeit, auch während die Auszeit schon läuft. Das Ende bleibt dabei immer gleich, deshalb kann + die Auszeit nie über das Stundenende hinaus verlängern.
+- **Ende bleibt fest:** Das funktioniert jederzeit, − auch während die Auszeit schon läuft. Das Ende bleibt dabei immer gleich, deshalb kann + eine schon laufende Auszeit nicht mehr verlängern.
+- **Nur für diese Runde:** Änderungen an Auszeit oder Ende während einer Runde gelten nur für diese Runde. Die nächste beginnt wieder mit der Grundeinstellung.
 - **Grünes Feld:** Es zeigt die Auszeit-Minuten, die noch kommen.
 - **Rückmeldung für den Schüler:** Groß erscheint „+1“ oder „−1“ auf der Scheibe, schnelle Folgedrücke werden zusammengezählt (z. B. „−3“). Dazu gibt es einen eigenen kurzen Ton. Bei + fliegt außerdem ein Stern ins grüne Feld.
 
@@ -123,16 +124,21 @@ Auf der Lehrer-Seite unter **Schüler-iPad → Verbindung aufheben** (mit Rückf
 - **Der Code bleibt gleich**, auch wenn das Schüler-iPad neu geladen wird. Die Lehrer-Seite kann also offen bleiben.
 - **Nur ein Lehrer-iPad darf steuern.** Das erste Lehrer-iPad, das sich verbindet, ist fest gekoppelt. Andere Geräte werden abgewiesen, auch wenn jemand den QR-Code abfotografiert hat. Die Kopplung löst „Verbindung aufheben“ auf dem Lehrer-iPad oder „Neuer Code“ am Schüler-iPad.
 - **Der Bildschirm des Schüler-iPads bleibt an**, solange ein Lehrer-iPad verbunden oder das Gerät gesperrt ist, auch bei pausiertem Timer. Sonst würde das iPad einschlafen und die Verbindung abreißen.
+- **Der Bildschirm des Lehrer-iPads** bleibt an, solange die Lehrer-Seite offen und verbunden ist.
 - **Neuer Code** erzeugt einen frischen QR-Code, damit ist der alte ungültig. **Fernsteuerung aus** beendet die Verbindung ganz.
 - **Ohne QR-Code verbinden:** Öffne https://walteroelf.github.io/TimerTimer8/lehrer.html und gib den Code ein, der unter dem QR-Code steht.
 - **Ton nach Neuladen:** Wurde das Schüler-iPad neu geladen, kommt der Ton erst wieder, wenn einmal jemand auf das Schüler-iPad getippt hat. Das verlangt iOS.
 
 **Technik und Datenschutz:**
-- Die beiden iPads verbinden sich direkt miteinander (WebRTC).
-- Nur für den Verbindungsaufbau wird der kostenlose öffentliche Vermittlungsdienst von PeerJS (peerjs.com) benutzt.
-- Übertragen werden nur Zeiten und Tastendrücke, keine Namen und keine Schülerdaten.
+- **Ohne Fernsteuerung** nutzt der Timer keine fremden Dienste. Die App selbst wird über GitHub Pages geladen; GitHub sieht dabei wie jeder Webserver die IP-Adresse.
+- **Mit Fernsteuerung** verbinden sich die beiden iPads möglichst direkt und verschlüsselt miteinander (WebRTC). Dafür werden diese kostenlosen öffentlichen Dienste benutzt:
+  - **PeerJS-Vermittlung** (`0.peerjs.com`): bringt die beiden iPads über den Code zusammen. Sieht die IP-Adressen und den Code.
+  - **Google-STUN-Server** (`stun.l.google.com`): hilft beim Aufbau der Direktverbindung. Sieht die IP-Adressen.
+  - **PeerJS-Weiterleitung** (`eu-0.turn.peerjs.com`, `us-0.turn.peerjs.com`, einer davon dem Namen nach in den USA): Klappt keine Direktverbindung, können die verschlüsselten Daten darüber laufen.
+- **Dauer:** Solange die Fernsteuerung eingeschaltet ist, meldet sich das Schüler-iPad bei jedem Öffnen der App bei PeerJS an. „Fernsteuerung aus“ oder „Verbindung aufheben“ beendet das.
+- Übertragen werden nur Zeiten, Einstellungen, Tastendrücke, der Notfall-Code und eine zufällige Gerätekennung, keine Namen und keine Schülerdaten.
 - Der Code ist zufällig erzeugt.
-- Beide iPads brauchen Internet. Sperrt das Schul-WLAN Direktverbindungen zwischen Geräten, klappt die Fernsteuerung dort nicht. Der Timer selbst funktioniert trotzdem.
+- Beide iPads brauchen Internet. Sperrt das Schul-WLAN Direktverbindungen zwischen Geräten, klappt die Fernsteuerung dort möglicherweise nicht. Der Timer selbst funktioniert trotzdem.
 
 ---
 
@@ -159,5 +165,6 @@ Mit Internet lädt die App automatisch die neueste Version.
 | `sw.js` | Service Worker für die Offline-Nutzung |
 | `manifest.json` | App-Angaben für den Home-Bildschirm |
 | `timer-icon.png` | App-Symbol |
+| `lib/` | Bibliotheken für Fernsteuerung und QR-Code |
 
-Die Einstellungen (Gesamtzeit, Auszeit, Ton an/aus, Fernsteuerungs-Code), die laufende Runde und auf dem Lehrer-iPad der letzte Notfall-Code werden nur lokal auf dem Gerät gespeichert.
+Die Einstellungen (Gesamtzeit, Auszeit, Ton an/aus, Fernsteuerungs-Code), die laufende Runde und auf dem Lehrer-iPad der letzte Notfall-Code sowie die zufälligen Kennungen für die Kopplung werden nur lokal auf dem Gerät gespeichert.

@@ -725,6 +725,17 @@
         font-size:2.5rem;
       }
     }
+    /* Schmalste geteilte Ansicht auf dem iPad */
+    @media (max-width: 360px){
+      .btnRow{
+        gap:5px;
+      }
+
+      .controlBtn,
+      .resetBtn{
+        width:52px;
+      }
+    }
   </style>
 </head>
 
@@ -914,7 +925,8 @@
 
       <h3>3. Auszeit spontan ändern</h3>
       <ul>
-        <li><b>+</b> gibt dem Schüler eine Minute mehr Auszeit, <b>−</b> nimmt eine Minute weg. Das geht jederzeit, auch während der Timer läuft und auch in der Auszeit.</li>
+        <li><b>+</b> gibt dem Schüler eine Minute mehr Auszeit, <b>−</b> nimmt eine Minute weg. Das geht jederzeit, auch während der Timer läuft. Hat die Auszeit schon begonnen, kann nur noch gekürzt werden, denn das Ende ist fest.</li>
+        <li>Änderungen während einer Runde gelten nur für diese Runde. Die nächste beginnt wieder mit Ihrer Grundeinstellung.</li>
         <li>Der Schüler sieht groß <b>„+1“</b> oder <b>„−1“</b> und hört einen kurzen Ton. Bei Plus fliegt ein Stern ins grüne Feld.</li>
         <li>Das grüne Feld zeigt, wie viele Minuten Auszeit noch kommen.</li>
       </ul>
@@ -986,6 +998,14 @@
       <p>
         Auf Ihrem iPad <b>„Verbindung aufheben“</b> tippen. Dieses iPad wird dabei automatisch entsperrt,
         und der Timer läuft weiter. Für eine neue Verbindung einfach wieder den QR-Code scannen.
+      </p>
+
+      <h3>9. Datenschutz</h3>
+      <p>
+        Der Timer speichert nur Einstellungen und die laufende Runde auf diesem Gerät, keine Namen und keine Schülerdaten.
+        Nur wenn Sie ein Lehrer-iPad verbinden, werden Internetdienste von <b>PeerJS</b> und ein Server von <b>Google</b>
+        genutzt. Diese sehen dabei die IP-Adressen der iPads. Solange die Fernsteuerung an ist, meldet sich der Timer bei jedem Öffnen
+        dort an. Mit „Fernsteuerung aus“ oder „Verbindung aufheben“ endet das.
       </p>
 
       <h3>Tipps</h3>
@@ -1071,11 +1091,21 @@
       }
     }catch{}
 
+    // Grundeinstellung für jede neue Runde. Änderungen in einer laufenden Runde gelten nur für diese Runde.
     function save(){
-      localStorage.setItem('ttHandles', JSON.stringify({
-        breakMin: Math.floor(state.breakSec / 60),
-        totalMin: Math.floor(state.totalSec / 60)
-      }));
+      if(state.started){
+        return;
+      }
+
+      plan.totalSec = state.totalSec;
+      plan.breakSec = state.breakSec;
+
+      try{
+        localStorage.setItem('ttHandles', JSON.stringify({
+          breakMin: Math.floor(plan.breakSec / 60),
+          totalMin: Math.floor(plan.totalSec / 60)
+        }));
+      }catch{}
     }
 
     const state = {
@@ -1092,8 +1122,21 @@
       lastWarn:null
     };
 
-    state.breakSec = Math.min(initialBreak * 60, state.totalSec, 60 * 60);
+    state.breakSec = Math.max(0, Math.min(initialBreak * 60, state.totalSec, 60 * 60));
     state.workSec = state.totalSec - state.breakSec;
+
+    const plan = {totalSec: state.totalSec, breakSec: state.breakSec};
+
+    // Abgelaufene Runde verlassen: zurück zur Grundeinstellung
+    function leaveRound(){
+      state.started = false;
+      state.t0 = 0;
+      state.totalSec = plan.totalSec;
+      state.breakSec = plan.breakSec;
+      state.workSec = plan.totalSec - plan.breakSec;
+      state.lastPhase = 'work';
+      resetPauseStats();
+    }
 
     (function drawTicks(){
       const cx = 110;
@@ -1530,20 +1573,24 @@
       return {remRedSec, remGreenSec, degGreen, degRedOuter, degRedInner};
     }
 
-    function getBlueHandlePosition(elapsed){
+    function getBlueHandle(elapsed){
       const g = ringGeometry(elapsed);
 
-      if(g.degRedInner > 0){
-        return polar(CX, CY, GRIP_INNER, g.degRedInner);
-      }
+      return g.degRedInner > 0
+        ? {deg: g.degRedInner, inner: true}
+        : {deg: g.degGreen + g.degRedOuter, inner: false};
+    }
 
-      return polar(CX, CY, GRIP_OUTER, g.degGreen + g.degRedOuter);
+    function getBlueHandlePosition(elapsed){
+      const h = getBlueHandle(elapsed);
+
+      return polar(CX, CY, h.inner ? GRIP_INNER : GRIP_OUTER, h.deg);
     }
 
     // Schwarzer Griff sitzt am Ende des grünen Bogens (in der Auszeit-Phase also auf der Rest-Auszeit)
     function getBoundaryDeg(elapsed){
       if(state.started && elapsed >= state.totalSec){
-        return Math.min(360, (state.breakSec / 3600) * 360);
+        return Math.min(360, (plan.breakSec / 3600) * 360);
       }
 
       return ringGeometry(elapsed).degGreen;
@@ -1757,13 +1804,16 @@
         return;
       }
 
+      // Ein noch gezogener Griff darf die gestartete Runde nicht mehr verstellen
+      dragging = false;
+      dragMode = null;
+
       if(state.started && currentElapsed() >= state.totalSec){
-        state.started = false;
-        state.t0 = 0;
-        resetPauseStats();
+        leaveRound();
       }
 
       if(!state.started){
+        save();
         state.started = true;
         state.t0 = Date.now();
         resetPauseStats();
@@ -1905,37 +1955,74 @@
       return dB <= dT ? 'boundary' : 'total';
     }
 
-    function totalMinFromPointer(info){
-      if(info.radius < R_OUT_I){
-        return clamp(60 + Math.round(info.deg / 6), 61, MAX_TOTAL_MIN);
+    // Ziehwinkel fortlaufend mitzählen: Über die 12-Uhr-Stelle hinaus springt nichts von 0 auf voll (oder zurück)
+    let dragDeg = 0;
+    let dragInner = false;
+
+    function angleDiff(a, b){
+      return (((a - b) % 360) + 540) % 360 - 180;
+    }
+
+    // Ringwechsel nahe der 12-Uhr-Stelle: 60 und 61 Minuten liegen nebeneinander
+    function crossRing(deg, toInner){
+      if(toInner){
+        return deg > 330 ? deg - 360 : deg;
       }
 
-      return clamp(Math.round(info.deg / 6), 1, 60);
+      return deg < 30 ? deg + 360 : deg;
+    }
+
+    function beginDragDeg(info, handle){
+      const near = angleDiff(info.deg, handle.deg);
+
+      dragInner = dragMode === 'total' && info.radius < R_OUT_I;
+
+      if(Math.abs(near) >= 30){
+        dragDeg = info.deg;
+      }else if(dragInner === handle.inner){
+        dragDeg = handle.deg + near;
+      }else{
+        dragDeg = crossRing(info.deg, dragInner);
+      }
+    }
+
+    function moveDragDeg(info){
+      const inner = dragMode === 'total' && info.radius < R_OUT_I;
+
+      if(inner !== dragInner){
+        dragInner = inner;
+        dragDeg = crossRing(info.deg, inner);
+      }else{
+        dragDeg += angleDiff(info.deg, dragDeg);
+      }
+    }
+
+    function totalMinFromDrag(){
+      const min = Math.round(dragDeg / 6);
+
+      return dragInner ? clamp(60 + min, 61, MAX_TOTAL_MIN) : clamp(min, 1, 60);
     }
 
     // Nach Ablauf beginnt jede Einstellung eine neue Runde statt die alte zu verlängern
     function clearIfDone(){
       if(state.started && currentElapsed() >= state.totalSec){
-        state.started = false;
-        state.t0 = 0;
-        resetPauseStats();
-        state.lastPhase = 'work';
+        leaveRound();
       }
     }
 
-    function applyDrag(info){
+    function applyDrag(){
       clearIfDone();
 
       const elapsed = currentElapsed();
 
       if(dragMode === 'boundary'){
         const maxBoundaryDeg = Math.min(360, (state.totalSec / 3600) * 360);
-        const d = clamp(info.deg, 0, maxBoundaryDeg);
+        const d = clamp(dragDeg, 0, maxBoundaryDeg);
 
         setBreakMin(Math.round(d / 6));
 
       }else{
-        setRemainingMin(totalMinFromPointer(info), elapsed);
+        setRemainingMin(totalMinFromDrag(), elapsed);
       }
 
       updateUI();
@@ -2005,19 +2092,22 @@
 
       dial.setPointerCapture?.(e.pointerId);
 
-      applyDrag(info);
+      beginDragDeg(info, dragMode === 'boundary'
+        ? {deg: getBoundaryDeg(currentElapsed()), inner: false}
+        : getBlueHandle(currentElapsed()));
+
+      applyDrag();
     }, {passive:false});
 
     dial.addEventListener('pointermove', (e) => {
-      if(!dragging || state.running){
+      if(!dragging || state.running || lockCode){
         return;
       }
 
       e.preventDefault();
 
-      const info = pointerInfo(e);
-
-      applyDrag(info);
+      moveDragDeg(pointerInfo(e));
+      applyDrag();
     }, {passive:false});
 
     function endDrag(e){
@@ -2043,8 +2133,12 @@
 
     // Auszeit-Minuten, die tatsächlich noch kommen (in der laufenden Auszeit also die Rest-Auszeit)
     function shownBreakMin(elapsed){
-      if(!state.started || elapsed >= state.totalSec){
+      if(!state.started){
         return Math.floor(state.breakSec / 60);
+      }
+
+      if(elapsed >= state.totalSec){
+        return Math.floor(plan.breakSec / 60);
       }
 
       return Math.ceil(Math.min(state.breakSec, state.totalSec - elapsed) / 60);
@@ -2061,15 +2155,18 @@
       const maxBreakMin = Math.min(60, Math.ceil(remainingSec / 60));
       const v = clamp(before + delta, 0, maxBreakMin);
 
+      // Nichts zu ändern (z. B. „+“ in der Auszeit: Das Ende ist fest)
+      if(v === before){
+        updateUI();
+        return;
+      }
+
       state.breakSec = Math.min(v * 60, state.totalSec);
       state.workSec = state.totalSec - state.breakSec;
 
       updateUI();
       save();
-
-      if(v !== before){
-        showStepFeedback(v - before);
-      }
+      showStepFeedback(v - before);
     }
 
     const stepFlash = document.getElementById('stepFlash');
@@ -2142,9 +2239,11 @@
     function addRepeater(btn, fn){
       let h = null;
       let r = null;
+      let lastPointer = 0;
 
       const down = (e) => {
         e.preventDefault();
+        lastPointer = Date.now();
 
         if(lockCode){
           return;
@@ -2155,11 +2254,23 @@
         fn();
 
         h = setTimeout(() => {
-          r = setInterval(fn, 120);
+          r = setInterval(() => {
+            // Wird währenddessen gesperrt, sofort aufhören
+            if(lockCode){
+              up();
+              return;
+            }
+
+            fn();
+          }, 120);
         }, 400);
       };
 
       const up = () => {
+        if(h !== null){
+          lastPointer = Date.now();
+        }
+
         clearTimeout(h);
         clearInterval(r);
 
@@ -2168,6 +2279,13 @@
       };
 
       btn.addEventListener('pointerdown', down, {passive:false});
+
+      // Tastatur und Bedienungshilfen lösen nur „click“ aus; nach einer Berührung zählt der Klick nicht doppelt
+      btn.addEventListener('click', () => {
+        if(!lockCode && Date.now() - lastPointer > 700){
+          fn();
+        }
+      });
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', up);
       window.addEventListener('blur', up);
@@ -2179,7 +2297,7 @@
     // ---------------------------------------------------------------
     // Fernsteuerung: Das Lehrer-iPad scannt einen QR-Code und verbindet
     // sich direkt (WebRTC über PeerJS). Dieses Gerät bleibt der Timer;
-    // der Lehrer kann nur +/− und Start/Pause auslösen, nie das Ende ändern.
+    // das Stundenende kann auch der Lehrer nur ändern, wenn der Timer steht.
     // ---------------------------------------------------------------
     const PEERJS_SRC = './lib/peerjs.min.js';
     const PEERJS_SRI = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';
@@ -2286,6 +2404,8 @@
         totalSec: state.totalSec,
         workSec: state.workSec,
         breakSec: state.breakSec,
+        planTotalSec: plan.totalSec,
+        planBreakSec: plan.breakSec,
         elapsed: currentElapsed(),
         endAt: endAtMs(),
         sentAt: Date.now(),
@@ -2330,7 +2450,10 @@
       if(msg.type === 'step' && (msg.delta === 1 || msg.delta === -1)){
         stepBreak(msg.delta);
       }else if(msg.type === 'toggle'){
-        toggleTimer();
+        // Mit Zielzustand: Drücken beide gleichzeitig „Pause“, bleibt es bei der Pause
+        if(typeof msg.run !== 'boolean' || msg.run !== state.running){
+          toggleTimer();
+        }
       }else if(msg.type === 'setRemaining' && Number.isFinite(msg.min) && !state.running){
         // Grundregel: Das Stundenende ändert sich nur, wenn der Timer steht – auch vom Lehrer-iPad aus
         clearIfDone();
@@ -2563,12 +2686,23 @@
       lockCode = localStorage.getItem('ttLock');
     }catch{}
 
+    if(!/^\d{4}$/.test(lockCode || '')){
+      lockCode = null;
+    }
+
     function applyLock(){
       document.body.classList.toggle('locked', !!lockCode);
       lockBadge.hidden = !lockCode;
 
       if(lockCode){
         closeRemote();
+        document.getElementById('helpOverlay').hidden = true;
+
+        if(dragging){
+          dragging = false;
+          dragMode = null;
+          save();
+        }
       }
 
       updateUI();
@@ -2656,7 +2790,13 @@
     });
 
     mainBtn.addEventListener('click', unlessLocked(toggleTimer));
-    resetBtn.addEventListener('click', unlessLocked(resetTimer));
+    resetBtn.addEventListener('click', unlessLocked(() => {
+      const inRound = state.started && currentElapsed() < state.totalSec;
+
+      if(!inRound || confirm('Laufende Runde beenden und auf 45 Minuten mit 10 Minuten Auszeit zurücksetzen?')){
+        resetTimer();
+      }
+    }));
     soundBtn.addEventListener('click', unlessLocked(toggleSound));
 
     updateSoundBtn();
